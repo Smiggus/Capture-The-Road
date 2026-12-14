@@ -1,5 +1,4 @@
 from contextlib import contextmanager
-from datetime import date
 
 import dagster as dg
 import psycopg
@@ -14,7 +13,7 @@ from road_trip_timmy.orchestration.definitions import (
     fuel_prices_postgres,
 )
 from road_trip_timmy.prices.archive import scan_prices
-from road_trip_timmy.warehouse import LoadCounts
+from road_trip_timmy.warehouse import LoadCounts, LoadReport
 
 
 class FixtureMiteco(dg.ConfigurableResource):
@@ -34,12 +33,13 @@ class FakePostgres(dg.ConfigurableResource):
 
 def test_definitions_load():
     repo = defs.get_repository_def()
-    job = repo.get_job("daily_prices_job")
+    job = repo.get_job("price_capture_job")
     assert {key.to_user_string() for key in job.asset_layer.executable_asset_keys} == {
         "fuel_price_snapshot",
         "fuel_prices_postgres",
     }
-    assert repo.get_schedule_def("daily_prices_job_schedule").execution_timezone == "Europe/Madrid"
+    schedule = repo.get_schedule_def("price_capture_job_schedule")
+    assert (schedule.cron_schedule, schedule.execution_timezone) == ("7,37 * * * *", "Europe/Madrid")
 
 
 def test_snapshot_asset_writes_the_archive(miteco_payload, tmp_path):
@@ -62,14 +62,14 @@ def test_empty_snapshot_fails(miteco_payload, tmp_path):
         )
 
 
-def test_postgres_asset_loads_the_newest_archived_day(monkeypatch, miteco_payload, tmp_path):
+def test_postgres_asset_loads_pending_captures(monkeypatch, miteco_payload, tmp_path):
     calls = []
 
-    def fake_load_day(conn, day, root):
-        calls.append((conn, day, root))
-        return LoadCounts(stations=3, prices=6)
+    def fake_load_pending(conn, root):
+        calls.append((conn, root))
+        return LoadReport(loaded=[(None, LoadCounts(stations=3, prices=6, changes=2))], needs_rebuild=1)
 
-    monkeypatch.setattr(definitions, "load_day", fake_load_day)
+    monkeypatch.setattr(definitions, "load_pending", fake_load_pending)
     result = dg.materialize(
         [fuel_price_snapshot, fuel_prices_postgres],
         resources={
@@ -79,15 +79,15 @@ def test_postgres_asset_loads_the_newest_archived_day(monkeypatch, miteco_payloa
         },
     )
     assert result.success
-    assert calls == [("fake-connection", date(2026, 12, 14), tmp_path)]
+    assert calls == [("fake-connection", tmp_path)]
     meta = result.asset_materializations_for_node("fuel_prices_postgres")[0].metadata
-    assert meta["prices_loaded"].value == 6
-    assert meta["stations_loaded"].value == 3
-    assert meta["snapshot_date"].value == "2026-12-14"
+    assert meta["captures_loaded"].value == 1
+    assert meta["price_changes"].value == 2
+    assert meta["needs_rebuild"].value == 1
 
 
 def test_postgres_asset_fails_without_retry_when_the_archive_is_empty(tmp_path):
-    with pytest.raises(dg.Failure, match="no days"):
+    with pytest.raises(dg.Failure, match="no captures"):
         dg.materialize(
             [fuel_prices_postgres],
             resources={"archive": PriceArchive(root=str(tmp_path)), "postgres": FakePostgres()},
@@ -110,5 +110,5 @@ def test_both_assets_end_to_end_against_postgres(database_url, miteco_payload, t
     for _ in range(2):  # the second run must give the same rows
         assert dg.materialize([fuel_price_snapshot, fuel_prices_postgres], resources=resources).success
     with psycopg.connect(database_url) as conn:
-        assert conn.execute("SELECT count(*) FROM fuel_prices").fetchone()[0] == 6
+        assert conn.execute("SELECT count(*) FROM price_changes").fetchone()[0] == 6
         assert conn.execute("SELECT count(*) FROM stations").fetchone()[0] == 3
