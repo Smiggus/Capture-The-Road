@@ -31,3 +31,6 @@ jobs:
 
       - name: pytest
         run: uv run pytest
+
+      - name: docker build
+        run: docker build -t road-trip-timmy:ci .

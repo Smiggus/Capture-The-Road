@@ -13,6 +13,22 @@ uv sync
 uv run pytest
 ```
 
+## Price ingestion (Dagster)
+
+The daily fuel price snapshot is a Dagster asset, `fuel_price_snapshot`. It fetches every station from the MITECO API, cleans the data in Polars and writes Parquet partitioned by date. A schedule runs it every day at 07:17 Spanish time.
+
+```bash
+docker compose up --build        # Dagster UI on http://localhost:3000
+```
+
+Or without Docker:
+
+```bash
+uv run dagster dev -m road_trip_timmy.orchestration.definitions
+```
+
+Set `TIMMY_DATA_DIR` to change where the archive is written (default `data/`).
+
 ## Workflow
 
 - `main` is the release branch, `dev` is the integration branch. Both are protected: changes go in through a pull request with one approval and a green `lint-and-test` check.
