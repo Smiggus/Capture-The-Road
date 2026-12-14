@@ -16,7 +16,8 @@ from road_trip_timmy.config import PRICE_ARCHIVE_DIR, SOURCE_TIMEZONE
 
 def snapshot_date(frame: pl.DataFrame) -> date:
     """The Spanish calendar day a snapshot belongs to."""
-    return frame.select(pl.col("snapshot_ts").dt.convert_time_zone(SOURCE_TIMEZONE).dt.date().max()).item()
+    day: date = frame.select(pl.col("snapshot_ts").dt.convert_time_zone(SOURCE_TIMEZONE).dt.date().max()).item()
+    return day
 
 
 def _write_partition(frame: pl.DataFrame, root: Path, table: str, day: date) -> Path:
@@ -44,6 +45,7 @@ def scan_prices(root: Path = PRICE_ARCHIVE_DIR) -> pl.LazyFrame:
 
 
 def scan_stations(root: Path = PRICE_ARCHIVE_DIR) -> pl.LazyFrame:
+    """Lazy view of every archived station row, one per station and day."""
     return pl.scan_parquet(root / "stations" / "**" / "*.parquet", hive_partitioning=True)
 
 

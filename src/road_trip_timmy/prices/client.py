@@ -1,16 +1,20 @@
 """Client for the MITECO fuel price REST API (every station in Spain, no key needed)."""
 
+from typing import Any
+
 from road_trip_timmy.config import MITECO_BASE_URL, REQUEST_TIMEOUT_S
 from road_trip_timmy.http import JSONAPIClient, ServerError
 
 
 class MitecoClient(JSONAPIClient):
+    """MITECO price service client."""
+
     service_name = "fuel price service (MITECO)"
 
-    def __init__(self, base_url: str = MITECO_BASE_URL, timeout: float = REQUEST_TIMEOUT_S, **kwargs):
+    def __init__(self, base_url: str = MITECO_BASE_URL, timeout: float = REQUEST_TIMEOUT_S, **kwargs: Any) -> None:
         super().__init__(base_url, timeout=timeout, headers={"Accept": "application/json"}, **kwargs)
 
-    def fetch_land_stations(self) -> dict:
+    def fetch_land_stations(self) -> dict[str, Any]:
         """Current prices at every land station. Returns the raw payload."""
         payload = self._get("EstacionesTerrestres/", what="station list")
         if not isinstance(payload, dict) or "ListaEESSPrecio" not in payload:

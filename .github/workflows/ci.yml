@@ -12,6 +12,23 @@ jobs:
   # The job name is the required check on dev and main (rulesets): never rename it.
   lint-and-test:
     runs-on: ubuntu-latest
+    # Real PostgreSQL for the integration tests.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: timmy
+          POSTGRES_PASSWORD: timmy
+          POSTGRES_DB: timmy
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U timmy -d timmy"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      TIMMY_DATABASE_URL: postgresql://timmy:timmy@localhost:5432/timmy
     steps:
       # This repository uses SHA-256 object IDs, which actions/checkout does not support yet.
       - name: checkout
@@ -34,6 +51,9 @@ jobs:
 
       - name: Environment from uv.lock
         run: uv sync --locked
+
+      - name: mypy
+        run: uv run mypy
 
       - name: pytest
         run: uv run pytest

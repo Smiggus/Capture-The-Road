@@ -10,6 +10,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable
+from typing import Any
 
 import requests
 
@@ -47,7 +48,7 @@ class RateLimiter:
         period: float = 60.0,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
-    ):
+    ) -> None:
         if max_calls < 1:
             raise ValueError("max_calls must be at least 1")
         self.max_calls, self.period = max_calls, period
@@ -56,6 +57,7 @@ class RateLimiter:
         self._lock = threading.Lock()
 
     def acquire(self) -> None:
+        """Block until a call is allowed, then record it."""
         while True:
             with self._lock:
                 now = self._clock()
@@ -76,12 +78,12 @@ class JSONAPIClient:
     def __init__(
         self,
         base_url: str,
-        auth_params: dict | None = None,
+        auth_params: dict[str, Any] | None = None,
         timeout: float = 30.0,
         session: requests.Session | None = None,
         limiter: RateLimiter | None = None,
-        headers: dict | None = None,
-    ):
+        headers: dict[str, str] | None = None,
+    ) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
         self._headers = dict(headers or {})
@@ -93,15 +95,14 @@ class JSONAPIClient:
     def __repr__(self) -> str:
         return f"{type(self).__name__}(base_url={self.base_url!r})"  # never includes credentials
 
-    def _get(self, endpoint: str, params: dict | None = None, what: str = "resource"):
+    def _get(self, endpoint: str, params: dict[str, Any] | None = None, what: str = "resource") -> Any:
         """GET ``endpoint`` and return parsed JSON, translating every failure into an APIError."""
         url = f"{self.base_url}/{endpoint.lstrip('/')}"
         query = {**(params or {}), **self.__auth_params}
         if self._limiter is not None:
             self._limiter.acquire()
-        extra = {"headers": self._headers} if self._headers else {}
         try:
-            response = self._session.get(url, params=query, timeout=self.timeout, **extra)
+            response = self._session.get(url, params=query, timeout=self.timeout, headers=self._headers or None)
         except requests.Timeout:
             raise NetworkError(f"The {self.service_name} took too long to answer. Try again.") from None
         except requests.ConnectionError:
@@ -120,7 +121,7 @@ class JSONAPIClient:
     def _rejected_message(self, status: int) -> str:
         return f"The {self.service_name} refused the request (HTTP {status})."
 
-    def _check_status(self, response, what: str) -> None:
+    def _check_status(self, response: requests.Response, what: str) -> None:
         status = response.status_code
         if status == 200:
             return
