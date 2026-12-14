@@ -1,0 +1,33 @@
+name: ci
+on:
+  merge_group:
+  pull_request:
+    branches: [dev, main]
+  push:
+    branches: [dev, main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  # The job name is the required check on dev and main (rulesets): never rename it.
+  lint-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      # Fail fast: lint takes seconds. Also enforces the no-pandas rule (pyproject.toml).
+      - name: ruff check
+        run: uvx ruff check .
+
+      - name: ruff format
+        run: uvx ruff format --check .
+
+      - name: Environment from uv.lock
+        run: uv sync --locked
+
+      - name: pytest
+        run: uv run pytest
