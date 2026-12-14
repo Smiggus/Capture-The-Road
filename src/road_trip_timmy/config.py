@@ -8,7 +8,7 @@ PRICE_ARCHIVE_DIR = DATA_DIR / "prices"
 
 MITECO_BASE_URL = os.environ.get(
     "MITECO_BASE_URL",
-    "https://sedeaplicaciones.minetur.gob.es/ServiciosRESTCarburantes/PreciosCarburantes",
+    "https://energia.serviciosmin.gob.es/ServiciosRESTCarburantes/PreciosCarburantes",
 )
 REQUEST_TIMEOUT_S = float(os.environ.get("TIMMY_REQUEST_TIMEOUT_S", "120"))
 
