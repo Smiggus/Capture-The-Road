@@ -45,6 +45,22 @@ uv run python -m road_trip_timmy.warehouse --day 2026-12-14 # one day
 
 `docker compose up --build` also starts a `postgres` service (PostgreSQL 16) and points Dagster at it. Copy `.env.example` to `.env` to change the user, password or database name.
 
+## Routes and stations along them
+
+`road_trip_timmy.routing` asks [OSRM](https://project-osrm.org/) for the driving route and keeps the stations near it. Places are (latitude, longitude) pairs in mainland Spain.
+
+```python
+from road_trip_timmy.prices.archive import latest_prices
+from road_trip_timmy.routing import get_route, stations_along
+
+route = get_route((40.4168, -3.7038), (39.4699, -0.3763))  # Madrid to Valencia
+stations = stations_along(route.points, latest_prices("Gasoleo A"), max_off_km=5)
+```
+
+`route.points` has one row per kilometre with `km_from_start` and `min_from_start`. `stations` adds `km_along`, `min_along`, `off_route_km` and `detour_km` (straight-line distance times 1.3, there and back), in driving order.
+
+Each route is cached as JSON in `TIMMY_ROUTE_CACHE_DIR` (default `data/routes/`), because the public OSRM server is for light use. `data/sample/routes/` holds Madrid to Valencia, so that trip works offline with `TIMMY_ROUTE_CACHE_DIR=data/sample/routes`. Set `OSRM_BASE_URL` to use your own server. Routing by [OSRM](https://project-osrm.org/), map data (c) OpenStreetMap contributors, [ODbL](https://opendatacommons.org/licenses/odbl/).
+
 ## Quality checks
 
 CI runs these and so should you before opening a PR:

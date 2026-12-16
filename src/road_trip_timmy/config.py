@@ -12,6 +12,10 @@ MITECO_BASE_URL = os.environ.get(
 )
 REQUEST_TIMEOUT_S = float(os.environ.get("TIMMY_REQUEST_TIMEOUT_S", "120"))
 
+# Public OSRM demo server: light use only, so every route is cached.
+OSRM_BASE_URL = os.environ.get("OSRM_BASE_URL", "https://router.project-osrm.org")
+ROUTE_CACHE_DIR = Path(os.environ.get("TIMMY_ROUTE_CACHE_DIR", DATA_DIR / "routes"))
+
 # The ministry publishes timestamps in Spanish local time.
 SOURCE_TIMEZONE = "Europe/Madrid"
 
