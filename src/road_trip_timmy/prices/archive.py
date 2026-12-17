@@ -56,6 +56,8 @@ def _write_file(frame: pl.DataFrame, path: Path) -> Path:
 def write_snapshot(stations: pl.DataFrame, prices: pl.DataFrame, root: Path = PRICE_ARCHIVE_DIR) -> dict[str, Path]:
     """Store one capture. Returns the files written."""
     frame = prices if prices.height else stations
+    if frame.is_empty():
+        raise ValueError("Cannot archive a snapshot with no stations and no prices.")
     day, name = snapshot_date(frame), capture_time(frame).strftime(NAME_FORMAT)
     # Prices last: a capture is listed once its prices file exists, so its stations are already there.
     return {

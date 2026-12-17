@@ -5,6 +5,8 @@ from pathlib import Path
 
 DATA_DIR = Path(os.environ.get("TIMMY_DATA_DIR", "data"))
 PRICE_ARCHIVE_DIR = DATA_DIR / "prices"
+# Small data kept in the repo so the app works with nothing else set up (relative to where it is started).
+SAMPLE_DIR = Path(os.environ.get("TIMMY_SAMPLE_DIR", "data/sample"))
 
 MITECO_BASE_URL = os.environ.get(
     "MITECO_BASE_URL",

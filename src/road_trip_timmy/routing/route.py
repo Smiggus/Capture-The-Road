@@ -114,6 +114,11 @@ def _write_cache(path: Path, raw: dict[str, Any]) -> None:
     tmp.replace(path)  # atomic: readers never see a half-written file
 
 
+def is_cached(origin: Coordinate, destination: Coordinate, cache_dir: Path = ROUTE_CACHE_DIR) -> bool:
+    """Whether this route is already in ``cache_dir``."""
+    return _cache_path(cache_dir, origin, destination).is_file()
+
+
 def get_route(
     origin: Coordinate,
     destination: Coordinate,

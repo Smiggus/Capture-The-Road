@@ -9,7 +9,9 @@ dependencies = [
     "dagster-webserver>=1.10",
     "polars>=1.20",
     "psycopg[binary]>=3.2",
+    "pydeck>=0.9",
     "requests>=2.31",
+    "streamlit>=1.68.0",
 ]
 
 [dependency-groups]
@@ -44,6 +46,10 @@ files = ["src"]
 disallow_untyped_defs = true
 warn_return_any = true
 warn_unused_ignores = true
+
+[[tool.mypy.overrides]]
+module = ["pydeck", "pydeck.*"]  # ships no type information
+ignore_missing_imports = true
 
 [tool.ruff]
 line-length = 120
