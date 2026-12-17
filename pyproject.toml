@@ -5,7 +5,10 @@ description = "Cheapest refuelling plan for a road trip in Spain, with weather a
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "dagster>=1.10",
+    "dagster-webserver>=1.10",
     "polars>=1.20",
+    "requests>=2.31",
 ]
 
 [dependency-groups]
@@ -23,6 +26,7 @@ packages = ["src/road_trip_timmy"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 
 [tool.ruff]
 line-length = 120

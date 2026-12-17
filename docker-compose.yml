@@ -1,0 +1,26 @@
+# docker compose up --build    then open http://localhost:3000 (Dagster UI)
+# The daily price schedule runs in the daemon; materialize fuel_price_snapshot by hand to fill the archive now.
+x-timmy: &timmy
+  build: .
+  image: road-trip-timmy:dev
+  restart: unless-stopped
+  volumes:
+    - price_archive:/data
+    - dagster_home:/opt/dagster/dagster_home
+
+services:
+  dagster-webserver:
+    <<: *timmy
+    command: ["dagster-webserver", "-h", "0.0.0.0", "-p", "3000", "-m", "road_trip_timmy.orchestration.definitions"]
+    ports:
+      - "3000:3000"
+
+  dagster-daemon:
+    <<: *timmy
+    command: ["dagster-daemon", "run", "-m", "road_trip_timmy.orchestration.definitions"]
+
+  # The Streamlit app joins here with the demo (issue 5), reading the same price_archive volume.
+
+volumes:
+  price_archive:
+  dagster_home:

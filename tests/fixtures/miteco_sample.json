@@ -1,0 +1,31 @@
+{
+  "Fecha": "14/12/2026 13:05:22",
+  "ListaEESSPrecio": [
+    {
+      "C.P.": "28001", "Dirección": "CALLE DE SERRANO, 1", "Horario": "L-D: 24H", "Latitud": "40,421944",
+      "Localidad": "MADRID", "Longitud (WGS84)": "-3,688611", "Margen": "D", "Municipio": "Madrid",
+      "Precio Biodiesel": "", "Precio Gasoleo A": "1,459", "Precio Gasoleo Premium": "1,529",
+      "Precio Gasolina 95 E5": "1,579", "Precio Gasolina 98 E5": "1,729", "Provincia": "MADRID",
+      "Remisión": "dm", "Rótulo": "REPSOL ", "Tipo Venta": "P", "IDEESS": "1001", "IDMunicipio": "4354",
+      "IDProvincia": "28", "IDCCAA": "13"
+    },
+    {
+      "C.P.": "46001", "Dirección": "AVENIDA DEL PUERTO, 10", "Horario": "L-S: 07:00-22:00", "Latitud": "39,469907",
+      "Localidad": "VALENCIA", "Longitud (WGS84)": "-0,376288", "Margen": "I", "Municipio": "València",
+      "Precio Biodiesel": "", "Precio Gasoleo A": "1,399", "Precio Gasoleo Premium": "",
+      "Precio Gasolina 95 E5": "1,519", "Precio Gasolina 98 E5": "", "Provincia": "VALENCIA / VALÈNCIA",
+      "Remisión": "OM", "Rótulo": "PLENOIL", "Tipo Venta": "P", "IDEESS": "2002", "IDMunicipio": "8019",
+      "IDProvincia": "46", "IDCCAA": "10"
+    },
+    {
+      "C.P.": "16001", "Dirección": "AUTOVIA A-3 KM 150", "Horario": "L-D: 24H", "Latitud": "39,950000",
+      "Localidad": "MOTILLA DEL PALANCAR", "Longitud (WGS84)": "-1,880000", "Margen": "D", "Municipio": "Motilla del Palancar",
+      "Precio Biodiesel": "", "Precio Gasoleo A": "", "Precio Gasoleo Premium": "",
+      "Precio Gasolina 95 E5": "", "Precio Gasolina 98 E5": "", "Provincia": "CUENCA",
+      "Remisión": "dm", "Rótulo": "CEPSA", "Tipo Venta": "P", "IDEESS": "3003", "IDMunicipio": "5555",
+      "IDProvincia": "16", "IDCCAA": "07"
+    }
+  ],
+  "Nota": "Archivo de todos los productos en todas las estaciones de servicio.",
+  "ResultadoConsulta": "OK"
+}

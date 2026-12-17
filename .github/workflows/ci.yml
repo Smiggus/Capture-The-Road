@@ -13,7 +13,13 @@ jobs:
   lint-and-test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # This repository uses SHA-256 object IDs, which actions/checkout does not support yet.
+      - name: checkout
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          git fetch -q --depth 1 origin "${{ github.sha }}"
+          git checkout -q FETCH_HEAD
 
       - uses: astral-sh/setup-uv@v6
         with:
@@ -31,3 +37,6 @@ jobs:
 
       - name: pytest
         run: uv run pytest
+
+      - name: docker build
+        run: docker build -t road-trip-timmy:ci .
