@@ -6,6 +6,7 @@ from pathlib import Path
 
 import psycopg
 import pytest
+from psycopg.conninfo import conninfo_to_dict
 
 from road_trip_timmy.prices.archive import write_snapshot
 from road_trip_timmy.prices.transform import parse_snapshot
@@ -54,8 +55,12 @@ def database_url():
     url = os.environ.get("TIMMY_DATABASE_URL")
     if not url:
         pytest.skip("TIMMY_DATABASE_URL is not set")
+    # The next lines drop tables, so only ever touch a database on this machine.
+    if conninfo_to_dict(url).get("host") not in {"localhost", "127.0.0.1", "::1"}:
+        pytest.fail("Integration tests drop tables: point TIMMY_DATABASE_URL at a throwaway database on localhost.")
     with psycopg.connect(url, autocommit=True) as conn:
-        conn.execute("DROP TABLE IF EXISTS fuel_prices, stations")
+        conn.execute("DROP VIEW IF EXISTS price_periods")
+        conn.execute("DROP TABLE IF EXISTS price_changes, current_prices, captures, stations")
     return url
 
 
