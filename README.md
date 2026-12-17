@@ -15,7 +15,7 @@ uv run pytest
 
 ## Price ingestion (Dagster)
 
-The daily fuel price snapshot is a Dagster asset, `fuel_price_snapshot`. It fetches every station from the MITECO API, cleans the data in Polars and writes Parquet partitioned by date. A schedule runs it every day at 07:17 Spanish time.
+The fuel price capture is a Dagster asset, `fuel_price_snapshot`. It fetches every station from the MITECO API, cleans the data in Polars and writes one Parquet file per capture, partitioned by date. A schedule runs it every 30 minutes, which is how often the source refreshes.
 
 ```bash
 docker compose up --build        # Dagster UI on http://localhost:3000
@@ -31,17 +31,37 @@ Set `TIMMY_DATA_DIR` to change where the archive is written (default `data/`).
 
 ## Postgres
 
-The Parquet archive is the source of truth. The loader copies it into PostgreSQL so the app can query prices with SQL: a `stations` table (one row per station, updated on each load) and a `fuel_prices` table (one row per day, station and fuel, with an index for price history).
+The Parquet archive is the source of truth. The loader copies it into PostgreSQL so the app can query prices with SQL:
 
-Each day is loaded in its own transaction: the stations are upserted and that day's prices are deleted and inserted again. This matches the archive, which overwrites one file per day, so loading the same day twice gives the same rows. Loading an older day never overwrites newer station data.
+- `stations`: one row per station, updated on each load.
+- `price_changes`: a row only when a price changes (NULL when a station stops selling a fuel), so capturing every 30 minutes stays small.
+- `price_periods`: a view of the same history with `valid_from` and `valid_to`.
+- `current_prices`: the price now. `captures`: what has been loaded.
 
-The Dagster asset `fuel_prices_postgres` runs right after `fuel_price_snapshot` and loads the day it just wrote. To load (or backfill) by hand:
+The Dagster asset `fuel_prices_postgres` runs right after each capture and loads everything newer than the database has, so it catches up after an outage. To load by hand:
 
 ```bash
 export TIMMY_DATABASE_URL=postgresql://timmy:timmy@localhost:5432/timmy   # this is also the default
-uv run python -m road_trip_timmy.warehouse                  # every day in the archive
-uv run python -m road_trip_timmy.warehouse --day 2026-12-14 # one day
+uv run python -m road_trip_timmy.warehouse              # new captures
+uv run python -m road_trip_timmy.warehouse --rebuild    # replay the whole archive
 ```
+
+### History
+
+The ministry also serves past days. This fills the archive with the last 12 months (about 4.5 GB of downloads, an hour or two), then puts it into PostgreSQL:
+
+Run both where the live archive is. With Docker Compose that is the `price_archive` volume:
+
+```bash
+docker compose run --rm dagster-daemon python -m road_trip_timmy.prices.backfill   # or --start / --end
+docker compose run --rm dagster-daemon python -m road_trip_timmy.warehouse --rebuild
+```
+
+Without Docker, use `uv run python -m ...` with the same `TIMMY_DATA_DIR` as the capture. `--rebuild` refuses to run if the database holds captures the archive does not have.
+
+The backfill skips days already archived, so it can be stopped and run again, and it never overwrites a live capture. Historical days have one price per station, stamped 00:00 Spanish time.
+
+Each live capture adds about 0.6 MB of Parquet, so plan for roughly 10 GB a year. Databases created before price history was added still have a `fuel_prices` table; nothing writes to it any more and it can be dropped.
 
 `docker compose up --build` also starts a `postgres` service (PostgreSQL 16) and points Dagster at it. Copy `.env.example` to `.env` to change the user, password or database name.
 
@@ -72,7 +92,7 @@ uv run mypy               # strict function typing on src/
 uv run pytest             # coverage must stay at 85% or more
 ```
 
-The integration tests need a real PostgreSQL and are skipped unless `TIMMY_DATABASE_URL` is set. Start one with `docker compose up -d postgres` and run `TIMMY_DATABASE_URL=postgresql://timmy:timmy@localhost:5432/timmy uv run pytest`. They drop and recreate the `stations` and `fuel_prices` tables, so do not point them at data you want to keep.
+The integration tests need a real PostgreSQL and are skipped unless `TIMMY_DATABASE_URL` is set. Start one with `docker compose up -d postgres` and run `TIMMY_DATABASE_URL=postgresql://timmy:timmy@localhost:5432/timmy uv run pytest`. They drop and recreate the warehouse tables, so never point them at data you want to keep. A server's own database is also on `localhost`: create a separate one for tests. They refuse to run against any other host.
 
 ## Workflow
 

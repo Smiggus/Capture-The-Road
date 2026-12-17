@@ -78,7 +78,7 @@ Every source is free and public. External services supply raw data only; all ana
 
 | Data | Source | Key needed | Notes |
 | --- | --- | --- | --- |
-| Fuel prices, every station in Spain | [MITECO fuel price REST API](https://sedeaplicaciones.minetur.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/) | No | About 11,500 stations, 15+ fuel types, refreshed about every 30 minutes. Spanish field names, comma decimals, empty strings for missing prices. No history, so we archive a daily snapshot ourselves. |
+| Fuel prices, every station in Spain | [MITECO fuel price REST API](https://energia.serviciosmin.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/) | No | About 11,500 stations, 15+ fuel types, refreshed about every 30 minutes. Spanish field names, comma decimals, empty strings for missing prices. We capture every 30 minutes and backfill past days from the API's history endpoint. |
 | Road route A to B | OSRM public server on OpenStreetMap data (OpenRouteService as fallback) | No (OSRM) | Route polyline, distance and duration. Fair-use rate limits, so routes are cached. |
 | Weather forecast | OpenWeatherMap, through Weather Boy's client | Yes, free tier | 3-hourly forecast for 5 days: temperature, wind speed and direction, rain, snow. |
 | Vehicle consumption | [EEA CO2 emissions from new passenger cars](https://www.eea.europa.eu/en/datahub) | No | Official CO2 in g/km, converted to L/100 km by fuel type. Fallback: the user types tank size and consumption, or picks a preset. |

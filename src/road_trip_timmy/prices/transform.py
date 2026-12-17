@@ -5,8 +5,9 @@ with comma decimals and empty strings for fuels the station does not sell. We ke
 ``Precio`` field we find, so a fuel the ministry adds later is picked up without code changes.
 """
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import polars as pl
 
@@ -39,11 +40,16 @@ def spanish_decimal(col: str | pl.Expr) -> pl.Expr:
     return expr.str.strip_chars().str.replace(",", ".", literal=True).replace("", None).cast(pl.Float64, strict=False)
 
 
-def snapshot_time(payload: dict[str, Any]) -> datetime:
-    """The publication time in the payload ('14/12/2026 13:05:22', Spanish local time), as UTC."""
-    stamp = pl.Series([payload["Fecha"]]).str.strptime(pl.Datetime("us"), "%d/%m/%Y %H:%M:%S")
-    moment: datetime = stamp.dt.replace_time_zone(SOURCE_TIMEZONE).dt.convert_time_zone("UTC").item()
-    return moment
+def snapshot_time(payload: dict[str, Any], now: datetime | None = None) -> datetime:
+    """The publication time in the payload ('14/12/2026 13:05:22', Spanish local time), as UTC.
+
+    When the clocks go back, one local hour happens twice; the reading closer to ``now`` is taken,
+    which is right for a live capture.
+    """
+    local = datetime.strptime(payload["Fecha"], "%d/%m/%Y %H:%M:%S").replace(tzinfo=ZoneInfo(SOURCE_TIMEZONE))
+    now = now or datetime.now(UTC)
+    readings = [local.replace(fold=fold).astimezone(UTC) for fold in (0, 1)]
+    return min(readings, key=lambda moment: abs(moment - now))
 
 
 def raw_frame(payload: dict[str, Any]) -> pl.DataFrame:

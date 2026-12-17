@@ -1,18 +1,24 @@
 from datetime import UTC, date, datetime
 from unittest.mock import MagicMock
 
-import polars as pl
 import psycopg
 import pytest
 
-from road_trip_timmy.prices.archive import write_snapshot
+from road_trip_timmy.prices.archive import list_captures, write_snapshot
 from road_trip_timmy.prices.transform import parse_snapshot
-from road_trip_timmy.warehouse import LoadCounts, ensure_schema, load_archive, load_day
+from road_trip_timmy.warehouse import (
+    ArchiveMismatchError,
+    OutOfOrderError,
+    ensure_schema,
+    load_capture,
+    load_pending,
+    rebuild,
+)
 from road_trip_timmy.warehouse.__main__ import build_parser, main
-from road_trip_timmy.warehouse.loader import available_days
 
-DAY = date(2026, 12, 14)
-NEXT_DAY = date(2026, 12, 15)
+FIRST = datetime(2026, 12, 14, 12, 5, 22, tzinfo=UTC)
+SECOND = datetime(2026, 12, 14, 12, 35, 22, tzinfo=UTC)
+THIRD = datetime(2026, 12, 14, 13, 5, 22, tzinfo=UTC)
 
 integration = pytest.mark.integration
 
@@ -21,36 +27,49 @@ def count(conn, table):
     return conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0]  # noqa: S608 (fixed table names in tests)
 
 
-def write_next_day(miteco_payload, root, edit=None):
-    """Archive the fixture again as the next day, optionally editing the payload first."""
-    miteco_payload["Fecha"] = "15/12/2026 13:05:22"
+def capture(payload, root, when, edit=None):
+    """Archive the fixture payload as published at ``when`` (Madrid time), optionally edited first."""
+    payload["Fecha"] = when
     if edit:
-        edit(miteco_payload)
-    write_snapshot(*parse_snapshot(miteco_payload), root)
+        edit(payload["ListaEESSPrecio"])
+    write_snapshot(*parse_snapshot(payload), root)
+
+
+def set_diesel(value):
+    def edit(rows):
+        rows[0]["Precio Gasoleo A"] = value
+
+    return edit
+
+
+def history(conn):
+    rows = conn.execute(
+        "SELECT price_eur_l, valid_from, valid_to FROM price_periods "
+        "WHERE station_id = '1001' AND fuel = 'Gasoleo A' ORDER BY valid_from"
+    )
+    return [(float(price), start, end) for price, start, end in rows]
 
 
 # No database needed
 
 
-def test_available_days_lists_partitions_oldest_first(archive, miteco_payload):
-    write_next_day(miteco_payload, archive)
-    assert available_days(archive) == [DAY, NEXT_DAY]
+def test_cli_parser_loads_new_captures_unless_asked_to_rebuild():
+    assert build_parser().parse_args([]).rebuild is False
+    assert build_parser().parse_args(["--rebuild"]).rebuild is True
 
 
-def test_available_days_of_an_empty_archive(tmp_path):
-    assert available_days(tmp_path) == []
-
-
-def test_missing_partition_is_reported_before_touching_the_database(tmp_path):
+def test_rebuild_of_an_empty_archive_deletes_nothing(tmp_path):
     conn = MagicMock()
-    with pytest.raises(FileNotFoundError, match="2026-12-14"):
-        load_day(conn, DAY, tmp_path)
-    conn.transaction.assert_not_called()
+    with pytest.raises(FileNotFoundError):
+        rebuild(conn, tmp_path)
+    conn.execute.assert_not_called()
 
 
-def test_cli_parser_takes_an_optional_day():
-    assert build_parser().parse_args([]).day is None
-    assert build_parser().parse_args(["--day", "2026-12-14"]).day == DAY
+def test_capture_without_prices_is_refused(miteco_payload, tmp_path):
+    stations, prices = parse_snapshot(miteco_payload)
+    write_snapshot(stations, prices.clear(), tmp_path)
+    with pytest.raises(ValueError, match="no prices"):
+        load_capture(MagicMock(), list_captures(tmp_path)[0])
 
 
 # Real PostgreSQL
@@ -60,122 +79,138 @@ def test_cli_parser_takes_an_optional_day():
 def test_schema_is_idempotent(pg_conn):
     ensure_schema(pg_conn)
     ensure_schema(pg_conn)
-    index = pg_conn.execute("SELECT indexdef FROM pg_indexes WHERE tablename = 'fuel_prices'").fetchall()
-    assert any("station_id, fuel, snapshot_date DESC" in row[0] for row in index)
+    assert count(pg_conn, "price_periods") == 0
 
 
 @integration
-def test_load_day_fills_both_tables(pg_conn, archive):
-    assert load_day(pg_conn, DAY, archive) == LoadCounts(stations=3, prices=6)
+def test_first_capture_records_every_price(pg_conn, archive):
+    counts = load_capture(pg_conn, list_captures(archive)[0])
+    assert (counts.stations, counts.prices, counts.changes) == (3, 6, 6)
     assert count(pg_conn, "stations") == 3
-    assert count(pg_conn, "fuel_prices") == 6
-    row = pg_conn.execute(
-        "SELECT price_eur_l, snapshot_ts, snapshot_date FROM fuel_prices "
-        "WHERE station_id = '2002' AND fuel = 'Gasoleo A'"
-    ).fetchone()
-    assert float(row[0]) == pytest.approx(1.399)
-    assert row[1] == datetime(2026, 12, 14, 12, 5, 22, tzinfo=UTC)
-    assert row[2] == DAY
+    assert count(pg_conn, "current_prices") == 6
+    assert [(start, end) for _, start, end in history(pg_conn)] == [(FIRST, None)]
 
 
 @integration
-def test_station_columns_and_nulls(pg_conn, archive):
-    load_day(pg_conn, DAY, archive)
-    brand, lat, lon, seen = pg_conn.execute(
-        "SELECT brand, lat, lon, last_seen_date FROM stations WHERE station_id = '1001'"
-    ).fetchone()
-    assert (brand, seen) == ("REPSOL", DAY)
-    assert lat == pytest.approx(40.421944)
-    assert lon == pytest.approx(-3.688611)
-
-
-@integration
-def test_empty_string_and_null_stay_different(pg_conn, archive, miteco_payload):
+def test_station_columns_and_nulls(pg_conn, miteco_payload, tmp_path):
     miteco_payload["ListaEESSPrecio"][0]["Horario"] = ""
     del miteco_payload["ListaEESSPrecio"][1]["Horario"]
-    write_snapshot(*parse_snapshot(miteco_payload), archive)
-    load_day(pg_conn, DAY, archive)
+    write_snapshot(*parse_snapshot(miteco_payload), tmp_path)
+    load_pending(pg_conn, tmp_path)
+    brand, lat, seen = pg_conn.execute(
+        "SELECT brand, lat, last_seen_date FROM stations WHERE station_id = '1001'"
+    ).fetchone()
+    assert (brand, seen) == ("REPSOL", date(2026, 12, 14))
+    assert lat == pytest.approx(40.421944)
     hours = dict(pg_conn.execute("SELECT station_id, opening_hours FROM stations").fetchall())
-    assert hours["1001"] == ""
-    assert hours["2002"] is None
+    assert (hours["1001"], hours["2002"]) == ("", None)
 
 
 @integration
-def test_rerun_is_idempotent(pg_conn, archive):
-    first = load_day(pg_conn, DAY, archive)
-    assert load_day(pg_conn, DAY, archive) == first
-    assert count(pg_conn, "stations") == 3
-    assert count(pg_conn, "fuel_prices") == 6
+def test_loading_twice_changes_nothing(pg_conn, archive):
+    load_pending(pg_conn, archive)
+    assert load_capture(pg_conn, list_captures(archive)[0]) is None
+    assert load_pending(pg_conn, archive).loaded == []
+    assert count(pg_conn, "price_changes") == 6
 
 
 @integration
-def test_rerun_replaces_the_day_instead_of_adding_to_it(pg_conn, archive, miteco_payload):
-    load_day(pg_conn, DAY, archive)
-    # A later snapshot of the same day: one fuel is gone and one price changed.
-    miteco_payload["ListaEESSPrecio"][0]["Precio Gasolina 98 E5"] = ""
-    miteco_payload["ListaEESSPrecio"][0]["Precio Gasoleo A"] = "1,500"
-    write_snapshot(*parse_snapshot(miteco_payload), archive)
-    assert load_day(pg_conn, DAY, archive).prices == 5
-    assert count(pg_conn, "fuel_prices") == 5
-    price = pg_conn.execute("SELECT price_eur_l FROM fuel_prices WHERE station_id = '1001' AND fuel = 'Gasoleo A'")
-    assert float(price.fetchone()[0]) == pytest.approx(1.5)
+def test_only_changes_are_stored(pg_conn, archive, miteco_payload):
+    load_pending(pg_conn, archive)
+    capture(miteco_payload, archive, "14/12/2026 13:35:22")  # same prices
+    capture(miteco_payload, archive, "14/12/2026 14:05:22", set_diesel("1,500"))
+    report = load_pending(pg_conn, archive)
+    assert [counts.changes for _, counts in report.loaded] == [0, 1]
+    assert count(pg_conn, "price_changes") == 7
+    old, new = history(pg_conn)
+    assert old[1:] == (FIRST, THIRD)
+    assert new == (1.5, THIRD, None)
 
 
 @integration
-def test_load_archive_loads_every_day_and_keeps_other_days(pg_conn, archive, miteco_payload):
-    write_next_day(miteco_payload, archive)
-    loaded = load_archive(pg_conn, archive)
-    assert list(loaded) == [DAY, NEXT_DAY]
-    assert count(pg_conn, "fuel_prices") == 12
-    assert count(pg_conn, "stations") == 3
-    # Reloading one day leaves the other alone.
-    load_archive(pg_conn, archive, days=[DAY])
-    assert count(pg_conn, "fuel_prices") == 12
-    assert pg_conn.execute("SELECT max(last_seen_date) FROM stations").fetchone()[0] == NEXT_DAY
+def test_a_fuel_that_disappears_and_returns_leaves_a_gap(pg_conn, archive, miteco_payload):
+    original = miteco_payload["ListaEESSPrecio"][0]["Precio Gasoleo A"]
+    load_pending(pg_conn, archive)
+    capture(miteco_payload, archive, "14/12/2026 13:35:22", set_diesel(""))
+    load_pending(pg_conn, archive)
+    assert count(pg_conn, "current_prices") == 5
+    capture(miteco_payload, archive, "14/12/2026 14:05:22", set_diesel(original))
+    load_pending(pg_conn, archive)
+    first, second = history(pg_conn)
+    assert (first[2], second[1]) == (SECOND, THIRD)
+    assert count(pg_conn, "current_prices") == 6
 
 
 @integration
-def test_backfilling_an_older_day_does_not_overwrite_newer_station_data(pg_conn, archive, miteco_payload):
-    def rebrand(payload):
-        payload["ListaEESSPrecio"][0]["Rótulo"] = "SHELL"
+def test_older_captures_need_a_rebuild(pg_conn, archive, miteco_payload):
+    def rebrand(rows):
+        rows[0]["Rótulo"] = "SHELL"
+        rows[0]["Precio Gasoleo A"] = "1,200"
 
-    write_next_day(miteco_payload, archive, edit=rebrand)
-    load_day(pg_conn, NEXT_DAY, archive)
-    load_day(pg_conn, DAY, archive)
-    brand, seen = pg_conn.execute("SELECT brand, last_seen_date FROM stations WHERE station_id = '1001'").fetchone()
-    assert (brand, seen) == ("SHELL", NEXT_DAY)
+    load_pending(pg_conn, archive)
+    capture(miteco_payload, archive, "13/12/2026 0:00:00", rebrand)
+    with pytest.raises(OutOfOrderError):
+        load_capture(pg_conn, list_captures(archive)[0])
+    report = load_pending(pg_conn, archive)
+    assert (report.loaded, report.needs_rebuild) == ([], 1)
+
+    report = rebuild(pg_conn, archive)
+    assert (len(report.loaded), report.needs_rebuild) == (2, 0)
+    price, start, end = history(pg_conn)[0]
+    assert price == pytest.approx(1.2)
+    assert (start, end) == (datetime(2026, 12, 12, 23, 0, tzinfo=UTC), FIRST)
+    # The newest capture has the last word on the station.
+    assert pg_conn.execute("SELECT brand FROM stations WHERE station_id = '1001'").fetchone()[0] == "REPSOL"
 
 
 @integration
-def test_a_failed_day_rolls_back_everything(pg_conn, archive):
-    load_day(pg_conn, DAY, archive)
-    stations, prices = parse_snapshot_frames(archive)
+def test_a_failed_capture_rolls_back_everything(pg_conn, archive, miteco_payload):
+    load_pending(pg_conn, archive)
+    miteco_payload["Fecha"] = "14/12/2026 13:35:22"
+    stations, prices = parse_snapshot(miteco_payload)
     # The transform never emits a price of zero, so write one by hand to trip the CHECK constraint.
-    bad_prices = prices.with_columns(
-        price_eur_l=pl.when(pl.col("station_id") == "2002").then(0.0).otherwise(pl.col("price_eur_l"))
-    )
-    bad_stations = stations.with_columns(brand=pl.lit("CHANGED"))
-    write_snapshot(bad_stations, bad_prices, archive)
+    write_snapshot(stations.with_columns(brand=stations["station_id"]), prices.with_columns(price_eur_l=0.0), archive)
     with pytest.raises(psycopg.errors.CheckViolation):
-        load_day(pg_conn, DAY, archive)
-    assert count(pg_conn, "fuel_prices") == 6
-    assert pg_conn.execute("SELECT DISTINCT brand FROM stations ORDER BY 1").fetchall() == [
-        ("CEPSA",),
-        ("PLENOIL",),
-        ("REPSOL",),
-    ]
-
-
-def parse_snapshot_frames(root):
-    return (
-        pl.read_parquet(root / "stations" / f"snapshot_date={DAY}" / "part.parquet"),
-        pl.read_parquet(root / "prices" / f"snapshot_date={DAY}" / "part.parquet"),
-    )
+        load_pending(pg_conn, archive)
+    assert count(pg_conn, "captures") == 1
+    assert count(pg_conn, "price_changes") == 6
+    assert pg_conn.execute("SELECT count(*) FROM stations WHERE brand = station_id").fetchone()[0] == 0
 
 
 @integration
-def test_cli_loads_one_day(database_url, archive, capsys):
-    assert main(["--root", str(archive), "--day", "2026-12-14"]) == 0
-    assert "2026-12-14: 3 stations, 6 prices" in capsys.readouterr().out
+def test_cli_loads_and_rebuilds(database_url, archive, capsys):
+    assert main(["--root", str(archive)]) == 0
+    assert main(["--root", str(archive), "--rebuild"]) == 0
+    assert capsys.readouterr().out.count("Loaded 1 capture(s), 6 price change(s).") == 2
     with psycopg.connect(database_url) as conn:
-        assert count(conn, "fuel_prices") == 6
+        assert count(conn, "price_changes") == 6
+
+
+@integration
+def test_rebuild_gives_the_same_history_as_loading_one_by_one(pg_conn, archive, miteco_payload):
+    original = miteco_payload["ListaEESSPrecio"][0]["Precio Gasoleo A"]
+    capture(miteco_payload, archive, "14/12/2026 13:35:22", set_diesel(""))
+    capture(miteco_payload, archive, "14/12/2026 14:05:22", set_diesel("1,500"))
+    capture(miteco_payload, archive, "14/12/2026 14:35:22")
+    capture(miteco_payload, archive, "14/12/2026 15:05:22", set_diesel(original))
+
+    def state():
+        return [
+            pg_conn.execute(f"SELECT * FROM {table} ORDER BY 1, 2, 3").fetchall()  # noqa: S608 (fixed names)
+            for table in ("price_changes", "current_prices", "captures", "stations")
+        ]
+
+    loaded = load_pending(pg_conn, archive).loaded
+    one_by_one = state()
+    assert [n.changes for _, n in rebuild(pg_conn, archive).loaded] == [n.changes for _, n in loaded]
+    assert state() == one_by_one
+
+
+@integration
+def test_rebuild_refuses_to_lose_captures_missing_from_the_archive(pg_conn, archive, miteco_payload, tmp_path):
+    load_pending(pg_conn, archive)
+    other = tmp_path / "other"
+    capture(miteco_payload, other, "13/12/2026 0:00:00")
+    with pytest.raises(ArchiveMismatchError):
+        rebuild(pg_conn, other)
+    assert count(pg_conn, "price_changes") == 6
