@@ -14,3 +14,6 @@ REQUEST_TIMEOUT_S = float(os.environ.get("TIMMY_REQUEST_TIMEOUT_S", "120"))
 
 # The ministry publishes timestamps in Spanish local time.
 SOURCE_TIMEZONE = "Europe/Madrid"
+
+# PostgreSQL warehouse the price archive is loaded into.
+DATABASE_URL = os.environ.get("TIMMY_DATABASE_URL", "postgresql://timmy:timmy@localhost:5432/timmy")

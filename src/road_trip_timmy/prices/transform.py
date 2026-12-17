@@ -6,6 +6,7 @@ with comma decimals and empty strings for fuels the station does not sell. We ke
 """
 
 from datetime import datetime
+from typing import Any
 
 import polars as pl
 
@@ -38,13 +39,14 @@ def spanish_decimal(col: str | pl.Expr) -> pl.Expr:
     return expr.str.strip_chars().str.replace(",", ".", literal=True).replace("", None).cast(pl.Float64, strict=False)
 
 
-def snapshot_time(payload: dict) -> datetime:
+def snapshot_time(payload: dict[str, Any]) -> datetime:
     """The publication time in the payload ('14/12/2026 13:05:22', Spanish local time), as UTC."""
     stamp = pl.Series([payload["Fecha"]]).str.strptime(pl.Datetime("us"), "%d/%m/%Y %H:%M:%S")
-    return stamp.dt.replace_time_zone(SOURCE_TIMEZONE).dt.convert_time_zone("UTC").item()
+    moment: datetime = stamp.dt.replace_time_zone(SOURCE_TIMEZONE).dt.convert_time_zone("UTC").item()
+    return moment
 
 
-def raw_frame(payload: dict) -> pl.DataFrame:
+def raw_frame(payload: dict[str, Any]) -> pl.DataFrame:
     """One row per station, every field kept as the source string."""
     rows = payload["ListaEESSPrecio"]
     if not rows:
@@ -91,7 +93,7 @@ def parse_prices(raw: pl.DataFrame, snapshot_ts: datetime) -> pl.DataFrame:
     )
 
 
-def parse_snapshot(payload: dict) -> tuple[pl.DataFrame, pl.DataFrame]:
+def parse_snapshot(payload: dict[str, Any]) -> tuple[pl.DataFrame, pl.DataFrame]:
     """(stations, prices) from one MITECO payload."""
     ts = snapshot_time(payload)
     raw = raw_frame(payload)

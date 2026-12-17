@@ -1,9 +1,15 @@
 """Shared fakes: no test touches the network. FakeSession is ported from Weather Boy."""
 
 import json
+import os
 from pathlib import Path
 
+import psycopg
 import pytest
+
+from road_trip_timmy.prices.archive import write_snapshot
+from road_trip_timmy.prices.transform import parse_snapshot
+from road_trip_timmy.warehouse import connect, ensure_schema
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -40,3 +46,29 @@ class FakeSession:
 @pytest.fixture
 def miteco_payload():
     return json.loads((FIXTURES / "miteco_sample.json").read_text(encoding="utf-8"))
+
+
+@pytest.fixture
+def database_url():
+    """Real PostgreSQL for integration tests; they skip unless TIMMY_DATABASE_URL is set."""
+    url = os.environ.get("TIMMY_DATABASE_URL")
+    if not url:
+        pytest.skip("TIMMY_DATABASE_URL is not set")
+    with psycopg.connect(url, autocommit=True) as conn:
+        conn.execute("DROP TABLE IF EXISTS fuel_prices, stations")
+    return url
+
+
+@pytest.fixture
+def pg_conn(database_url):
+    """Autocommit connection to an empty warehouse schema."""
+    with connect(database_url) as conn:
+        ensure_schema(conn)
+        yield conn
+
+
+@pytest.fixture
+def archive(miteco_payload, tmp_path):
+    """A one-day Parquet archive (2026-12-14) built from the fixture payload."""
+    write_snapshot(*parse_snapshot(miteco_payload), tmp_path)
+    return tmp_path

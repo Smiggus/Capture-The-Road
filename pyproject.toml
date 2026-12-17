@@ -8,12 +8,15 @@ dependencies = [
     "dagster>=1.10",
     "dagster-webserver>=1.10",
     "polars>=1.20",
+    "psycopg[binary]>=3.2",
     "requests>=2.31",
 ]
 
 [dependency-groups]
 dev = [
+    "mypy>=1.13",
     "pytest>=8.0",
+    "pytest-cov>=6.0",
     "ruff>=0.8",
 ]
 
@@ -27,13 +30,37 @@ packages = ["src/road_trip_timmy"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+addopts = "--cov=road_trip_timmy --cov-report=term-missing"
+markers = [
+    "integration: needs a real PostgreSQL (skipped unless TIMMY_DATABASE_URL is set)",
+]
+
+[tool.coverage.report]
+fail_under = 85
+
+[tool.mypy]
+python_version = "3.12"
+files = ["src"]
+disallow_untyped_defs = true
+warn_return_any = true
+warn_unused_ignores = true
 
 [tool.ruff]
 line-length = 120
 target-version = "py312"
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "B", "UP", "TID"]
+select = ["E", "F", "W", "I", "B", "UP", "TID", "C90", "D", "N", "S"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["D", "S101"]
+"src/**" = ["D100", "D104", "D105", "D107"]
 
 # House rule: Polars is the data engine. pandas is not allowed anywhere in the repo.
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
