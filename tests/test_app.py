@@ -143,3 +143,19 @@ def test_searching_for_another_place_waits_for_a_query():
     app.sidebar.selectbox(key="destination").select("Another place (search)...").run()
     assert not app.exception
     assert app.info[0].value == "Choose where the trip starts and ends."
+
+
+def test_the_page_shows_weather_when_there_is_a_key(monkeypatch):
+    from road_trip_timmy import config
+    from road_trip_timmy.weather import OpenWeatherClient
+
+    soon = int(datetime.now().timestamp())
+    entries = [
+        {"dt": soon + h * 3600, "main": {"temp": 11.0}, "wind": {"speed": 3.0}, "weather": [{"description": "mist"}]}
+        for h in range(-24, 24 * 6, 3)
+    ]
+    monkeypatch.setattr(config, "OPENWEATHER_API_KEY", "test-key")
+    monkeypatch.setattr(OpenWeatherClient, "forecast", lambda self, lat, lon: entries)
+    app = run_app()
+    assert not app.exception
+    assert "Temp °C" in app.dataframe[0].value.columns

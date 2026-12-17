@@ -81,6 +81,22 @@ stations = stations_along(route.points, latest_prices("Gasoleo A"), max_off_km=5
 
 Each route is cached as JSON in `TIMMY_ROUTE_CACHE_DIR` (default `data/routes/`), because the public OSRM server is for light use. `data/sample/routes/` holds Madrid to Valencia, so that trip works offline with `TIMMY_ROUTE_CACHE_DIR=data/sample/routes`. Set `OSRM_BASE_URL` to use your own server. Routing by [OSRM](https://project-osrm.org/), map data (c) OpenStreetMap contributors, [ODbL](https://opendatacommons.org/licenses/odbl/).
 
+## Trip planner (Streamlit)
+
+```
+docker compose up --build app        # http://localhost:8501
+uv run streamlit run src/road_trip_timmy/app/main.py   # without Docker
+```
+
+Pick a start and end (city list or a place search), a car preset and how full the tank is. The page draws the
+route, the stations near it (green cheap, red dear) and the planned stops on one map, with litres, cost and the saving
+against two simple habits (cheapest station within reach, fill up at a quarter tank).
+
+Prices come from the latest capture in the price archive; when the archive is empty the app falls back to the
+snapshot in `data/sample/`, and says which one it used. Set `OPENWEATHER_API_KEY` (in `.env`, never in git) to add the
+forecast at each stop for the time you arrive; without it the page works and skips the weather. Routes are cached under `TIMMY_DATA_DIR`. For public use
+put an HTTPS reverse proxy in front of port 8501 that passes websockets through.
+
 ## Quality checks
 
 CI runs these and so should you before opening a PR:

@@ -16,6 +16,8 @@ COPY pyproject.toml uv.lock README.md ./
 RUN uv sync --locked --no-dev --no-install-project
 
 COPY src ./src
+# A small price snapshot and the demo route: the app falls back to them when the archive is empty.
+COPY data/sample ./data/sample
 RUN uv sync --locked --no-dev
 
 # Non-root user. The data and Dagster folders are created here so Docker volumes inherit the owner.
@@ -24,5 +26,5 @@ RUN useradd --create-home --uid 1000 timmy \
     && chown -R timmy:timmy /data /opt/dagster
 USER timmy
 
-EXPOSE 3000
+EXPOSE 3000 8501
 CMD ["dagster-webserver", "-h", "0.0.0.0", "-p", "3000", "-m", "road_trip_timmy.orchestration.definitions"]

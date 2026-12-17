@@ -3,7 +3,8 @@
 .pytest_cache
 .ruff_cache
 __pycache__
-data
+data/*
+!data/sample
 dagster_home
 tests
 docs

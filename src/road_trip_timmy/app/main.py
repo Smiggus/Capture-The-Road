@@ -7,11 +7,13 @@ import streamlit as st
 
 from road_trip_timmy.app.map import build_deck
 from road_trip_timmy.app.trip import TripResult, load_prices, plan_trip
+from road_trip_timmy.config import OPENWEATHER_API_KEY
 from road_trip_timmy.http import APIError
 from road_trip_timmy.optimizer import Plan
 from road_trip_timmy.places import CITIES, NominatimClient, Place, city
 from road_trip_timmy.vehicles import PRESETS, Car
 from road_trip_timmy.vehicles.presets import DIESEL, PETROL, preset
+from road_trip_timmy.weather import OpenWeatherClient, weather_at_stops
 
 OTHER_PLACE = "Another place (search)..."
 FUELS = {DIESEL: "Diesel", PETROL: "Petrol 95"}
@@ -21,6 +23,20 @@ FUELS = {DIESEL: "Diesel", PETROL: "Petrol 95"}
 def search_places(query: str) -> list[Place]:
     """Place search, cached so that reruns of the page do not repeat the request."""
     return NominatimClient().search(query)
+
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def forecast_for(lat: float, lon: float) -> list[dict]:
+    """Forecast for a point rounded to about a kilometre, cached so that reruns do not spend API calls."""
+    return OpenWeatherClient(OPENWEATHER_API_KEY).forecast(lat, lon)
+
+
+class CachedForecasts:
+    """The page's forecast source: OpenWeatherMap through the cache."""
+
+    def forecast(self, lat: float, lon: float) -> list[dict]:
+        """Forecast entries for a point."""
+        return forecast_for(round(lat, 2), round(lon, 2))
 
 
 @st.cache_data(ttl=300, show_spinner=False)
@@ -74,9 +90,10 @@ def money(value: float) -> str:
     return f"{value:.2f} €"
 
 
-def stop_table(plan: Plan, departure: datetime) -> pl.DataFrame:
-    """The plan as the table the user reads."""
-    return plan.stops.select(
+def stop_table(plan: Plan, departure: datetime, weather: pl.DataFrame | None = None) -> pl.DataFrame:
+    """The plan as the table the user reads, with the weather at arrival when ``weather_at_stops`` gave it."""
+    stops = plan.stops if weather is None else weather
+    table = stops.select(
         pl.col("stop_no").alias("Stop"),
         pl.col("brand").alias("Station"),
         pl.col("km_along").round(0).cast(pl.Int64).alias("Km"),
@@ -87,6 +104,14 @@ def stop_table(plan: Plan, departure: datetime) -> pl.DataFrame:
         pl.col("litres").round(1).alias("Litres"),
         (pl.col("cost_eur") + pl.col("detour_cost_eur")).round(2).alias("Cost €"),
         pl.col("detour_km").round(1).alias("Detour km"),
+    )
+    if weather is None:
+        return table
+    return table.with_columns(
+        weather["temp_c"].round(0).alias("Temp °C"),
+        weather["wind_kmh"].round(0).alias("Wind km/h"),
+        weather["rain_chance"].round(0).alias("Rain %"),
+        weather["sky"].str.to_titlecase().alias("Sky"),
     )
 
 
@@ -112,6 +137,18 @@ def show_savings(result: TripResult) -> None:
             column.metric(label, money(saving), share)
 
 
+def stop_weather(plan: Plan, departure: datetime) -> pl.DataFrame | None:
+    """Forecast at each stop, or None when there is no key or the weather service fails (the page still works)."""
+    if not OPENWEATHER_API_KEY:
+        st.caption("Set OPENWEATHER_API_KEY to see the weather at each stop.")
+        return None
+    try:
+        return weather_at_stops(plan.stops, departure, CachedForecasts())
+    except APIError as error:
+        st.caption(f"Weather is not available right now: {error}")
+        return None
+
+
 def show_trip(result: TripResult, origin: Place, destination: Place, departure: datetime, source: str) -> None:
     """Numbers, the map and the stop table."""
     plan = result.plans.cheapest
@@ -132,8 +169,9 @@ def show_trip(result: TripResult, origin: Place, destination: Place, departure: 
             st.success("No stop needed: you reach the destination above the reserve.")
         else:
             st.subheader("Where to stop")
-            st.dataframe(stop_table(plan, departure), hide_index=True, width="stretch")
-            st.caption("Cost includes the fuel burned on the detour. Weather at each stop is coming next.")
+            weather = stop_weather(plan, departure)
+            st.dataframe(stop_table(plan, departure, weather), hide_index=True, width="stretch")
+            st.caption("Cost includes the fuel burned on the detour. Weather is the forecast for when you arrive.")
     st.caption(
         f"Prices: {source}. Dots are stations near the route, green cheap to red dear. "
         "Routing by OSRM. Map data © OpenStreetMap contributors."

@@ -1,4 +1,4 @@
-# docker compose up --build    then open http://localhost:3000 (Dagster UI)
+# docker compose up --build    then open http://localhost:3000 (Dagster UI) and http://localhost:8501 (trip planner)
 # The price schedule (every 30 minutes) runs in the daemon; materialize fuel_price_snapshot by hand to capture now.
 # fuel_prices_postgres then loads the new captures into the postgres service. Copy .env.example to .env to change the credentials.
 x-timmy: &timmy
@@ -42,7 +42,31 @@ services:
     <<: *timmy
     command: ["dagster-daemon", "run", "-m", "road_trip_timmy.orchestration.definitions"]
 
-  # The Streamlit app joins here with the demo (issue 5), reading the same price_archive volume.
+  # The trip planner. Reads the same price_archive volume as the capture jobs (live prices) and caches routes there.
+  # Put a reverse proxy with HTTPS in front for public use; it must pass websockets through.
+  app:
+    build: .
+    image: road-trip-timmy:dev
+    restart: unless-stopped
+    command:
+      - streamlit
+      - run
+      - /app/src/road_trip_timmy/app/main.py
+      - --server.address=0.0.0.0
+      - --server.port=8501
+      - --server.headless=true
+      - --browser.gatherUsageStats=false
+    environment:
+      OPENWEATHER_API_KEY: ${OPENWEATHER_API_KEY:-}  # weather at each stop; skipped when empty
+    ports:
+      - "8501:8501"
+    volumes:
+      - price_archive:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8501/_stcore/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
 
 volumes:
   postgres_data:
