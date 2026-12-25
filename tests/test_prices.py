@@ -100,6 +100,14 @@ def test_archive_written_before_timestamped_names_is_still_read(miteco_payload, 
     assert latest_prices("Gasoleo A", tmp_path).height == 2
 
 
+def test_latest_prices_skips_a_day_without_a_finished_capture(miteco_payload, tmp_path):
+    write_snapshot(*parse_snapshot(miteco_payload), tmp_path)
+    started = tmp_path / "prices" / "snapshot_date=2026-12-15"
+    started.mkdir()
+    (started / "part-20261215T000722Z.tmp").touch()  # first capture of the next day, still being written
+    assert latest_prices("Gasoleo A", tmp_path).height == 2
+
+
 def test_latest_prices_of_an_empty_archive(tmp_path):
     with pytest.raises(FileNotFoundError):
         latest_prices("Gasoleo A", tmp_path)

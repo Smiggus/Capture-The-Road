@@ -101,8 +101,9 @@ def latest_prices(fuel: str, root: Path = PRICE_ARCHIVE_DIR) -> pl.DataFrame:
     Raises:
         FileNotFoundError: The archive is empty.
     """
-    days = sorted((root / "prices").glob("snapshot_date=*"))
-    files = list(days[-1].glob("*.parquet")) if days else []
+    days = sorted((root / "prices").glob("snapshot_date=*"), reverse=True)
+    # Newest day that holds a finished capture: a day's folder exists before its first file is written.
+    files = next((found for day in days if (found := list(day.glob("*.parquet")))), [])
     if not files:
         raise FileNotFoundError(f"No price captures in {root}")
     newest = max(_capture(path, root) for path in files)
