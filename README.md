@@ -65,6 +65,27 @@ Each live capture adds about 0.6 MB of Parquet, so plan for roughly 10 GB a year
 
 `docker compose up --build` also starts a `postgres` service (PostgreSQL 16) and points Dagster at it. Copy `.env.example` to `.env` to change the user, password or database name.
 
+## Price insights
+
+`road_trip_timmy.prices.insights` reads the Parquet archive and compares each station with its own history.
+
+```python
+from datetime import date
+
+from road_trip_timmy.prices.archive import scan_prices
+from road_trip_timmy.prices.insights import daily_prices, station_insights
+
+daily = daily_prices(scan_prices(), "Gasoleo A", since=date(2026, 10, 1))
+insights = station_insights(daily)  # one row per station priced today
+```
+
+- `daily_prices` gives one price per station and Spanish calendar day: the mean of that day's captures. `since` filters on the date folders, so older files are not read.
+- `cheap_today` flags a station whose price today is at or below its own 20th percentile of the last 28 days and below its median. Stations with less than 7 days of history are not judged.
+- `cheapest_weekday` compares each day with that week's average (weeks from `group_by_dynamic`), so a rising or falling trend does not favour one end of the week. It needs 3 weeks of history and a day that is at least half a cent cheaper.
+- `volatility` is the standard deviation of the daily price over the last 28 calendar days (`rolling_std_by(...).over("station_id")`).
+
+`station_insights` joins all three on `station_id`, ready to join to `stations_along`. With 11,500 stations and 90 days of history it takes about 0.1 s.
+
 ## Routes and stations along them
 
 `road_trip_timmy.routing` asks [OSRM](https://project-osrm.org/) for the driving route and keeps the stations near it. Places are (latitude, longitude) pairs in mainland Spain.
