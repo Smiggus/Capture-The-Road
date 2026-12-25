@@ -81,6 +81,41 @@ stations = stations_along(route.points, latest_prices("Gasoleo A"), max_off_km=5
 
 Each route is cached as JSON in `TIMMY_ROUTE_CACHE_DIR` (default `data/routes/`), because the public OSRM server is for light use. `data/sample/routes/` holds Madrid to Valencia, so that trip works offline with `TIMMY_ROUTE_CACHE_DIR=data/sample/routes`. Set `OSRM_BASE_URL` to use your own server. Routing by [OSRM](https://project-osrm.org/), map data (c) OpenStreetMap contributors, [ODbL](https://opendatacommons.org/licenses/odbl/).
 
+## Where to stop and how much to buy
+
+`road_trip_timmy.optimizer` takes the stations along the route with their prices and plans the stops.
+
+```python
+from road_trip_timmy.optimizer import Trip, compare
+from road_trip_timmy.vehicles import preset
+
+car = preset("Compact diesel (Golf TDI class)")
+trip = Trip(car, distance_km=route.distance_km, start_fuel_l=12, reserve_l=5)
+result = compare(trip, stations)
+result.cheapest.stops  # stop_no, station columns, litres, cost_eur, tank_arrival_l, tank_after_l
+result.summary  # one row per strategy: spent_eur, fuel_left_l, trip_cost_eur, saving_eur
+```
+
+- `plan_cheapest` finds the plan that spends least and still reaches the destination with the reserve. It is exact: at each stop it either fills the tank (when the next stop is no cheaper) or buys just enough to reach a cheaper one, and it searches every combination of stops that way. The fuel burned on each station's detour comes out of the tank and is part of the litres bought. On Madrid to Valencia (415 stations) the whole comparison takes about 0.1 s.
+- The two baselines are `plan_cheapest_in_range` (whenever the destination is out of reach, fill up at the cheapest station within reach) and `plan_fill_at_quarter` (fill up at the first station once the gauge reads a quarter tank).
+- Plans end with different amounts in the tank, so `compare` credits fuel left above the reserve at the cheapest price on the route. `saving_eur` is what the cheapest plan saves against each strategy. A baseline that cannot finish the trip has an empty row; when no plan can, `compare` raises `InfeasibleTripError`.
+
+## Trip planner (Streamlit)
+
+```
+docker compose up --build app        # http://localhost:8501
+uv run streamlit run src/road_trip_timmy/app/main.py   # without Docker
+```
+
+Pick a start and end (city list or a place search), a car preset and how full the tank is. The page draws the
+route, the stations near it (green cheap, red dear) and the planned stops on one map, with litres, cost and the saving
+against two simple habits (cheapest station within reach, fill up at a quarter tank).
+
+Prices come from the latest capture in the price archive; when the archive is empty the app falls back to the
+snapshot in `data/sample/`, and says which one it used. Set `OPENWEATHER_API_KEY` (in `.env`, never in git) to add the
+forecast at each stop for the time you arrive; without it the page works and skips the weather. Routes are cached under `TIMMY_DATA_DIR`. For public use
+put an HTTPS reverse proxy in front of port 8501 that passes websockets through.
+
 ## Quality checks
 
 CI runs these and so should you before opening a PR:
