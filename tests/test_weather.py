@@ -107,13 +107,12 @@ def test_the_stop_table_shows_weather_when_given():
             "price_eur_l": [1.5],
             "litres": [20.0],
             "cost_eur": [30.0],
-            "detour_cost_eur": [0.1],
             "detour_km": [0.5],
             "lat": [40.0],
             "lon": [-3.0],
         }
     )
-    plan = Plan(plan_stops, 30.1, 20.0, 5.0)
+    plan = Plan("cheapest", plan_stops, fuel_left_l=5.0)
     departure = datetime(2026, 12, 17, 8, 0)
     withw = weather_at_stops(plan_stops, departure, FakeForecast([entry(0, temp=7.4, sky="clear sky")]))
     table = stop_table(plan, departure, withw)

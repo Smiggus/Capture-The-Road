@@ -1,89 +1,81 @@
-"""Two ways a driver refuels without a plan, to show what the plan saves.
-
-Both drive until they need fuel to reach the end, pick a station by a simple rule, and buy there
-either enough to finish or as much as the tank takes (never fuel left over at the end).
-"""
-
-from collections.abc import Callable
+"""Two simple ways drivers refuel, to measure the cheapest plan against."""
 
 import polars as pl
 
-from road_trip_timmy.optimizer.plan import (
+from road_trip_timmy.optimizer.trip import (
     EPS,
+    START,
+    Candidates,
+    InfeasibleTripError,
     Plan,
-    candidate_columns,
-    check_inputs,
-    to_plan,
+    Trip,
+    Visit,
+    candidates,
+    make_plan,
 )
 
-LOW_TANK_SHARE = 0.25
-
-# (km of the car, fuel level, km still drivable above the reserve, km and price of every station ahead)
-# -> index into those lists, or None when nothing can be reached
-Chooser = Callable[[float, float, float, list[float], list[float]], int | None]
+# The gauge reading at which the "fill at a quarter tank" driver starts looking for a station.
+QUARTER = 0.25
 
 
-def _cheapest_in_reach(position: float, level: float, reach: float, km: list[float], price: list[float]) -> int | None:
-    """The cheapest station the car can still get to; the farthest one on a tie."""
-    del level  # the rule only needs how far the car can still go
-    reachable = [i for i in range(len(km)) if km[i] <= position + reach + EPS]
-    return min(reachable, key=lambda i: (price[i], -km[i]), default=None)
+def plan_cheapest_in_range(trip: Trip, stations: pl.DataFrame) -> Plan:
+    """Baseline: while the destination is out of reach, fill up at the cheapest station within reach.
+
+    Raises:
+        InfeasibleTripError: At some point no station and not the destination is within reach.
+    """
+    cands = candidates(stations, trip)
+    node, fuel = START, trip.start_usable_l
+    visits: list[Visit] = []
+    while cands.litres(node, cands.end) > fuel + EPS:
+        ahead = [v for v in range(node + 1, cands.end) if cands.litres(node, v) <= fuel + EPS]
+        if not ahead:
+            raise InfeasibleTripError("Filling at the cheapest station in range does not reach the destination.")
+        # On equal prices, the one furthest along.
+        node, fuel = _fill_up(cands, visits, node, fuel, min(ahead, key=lambda v: (cands.price[v], -cands.km[v])))
+    return make_plan("cheapest_in_range", cands, visits, fuel - cands.litres(node, cands.end))
 
 
-def _drive(
-    stations: pl.DataFrame,
-    distance_km: float,
-    tank_l: float,
-    l_per_100km: float,
-    start_l: float,
-    reserve_l: float,
-    choose: Chooser,
-) -> list[tuple[int, float]] | None:
-    per_km = l_per_100km / 100
-    all_km, all_price = stations["km_along"].to_list(), stations["price_eur_l"].to_list()
-    position, level, picks = 0.0, start_l, []
-    while level - per_km * (distance_km - position) < reserve_l - EPS:
-        ahead = [i for i, x in enumerate(all_km) if x > position + EPS]
-        reach = (level - reserve_l) / per_km
-        chosen = choose(position, level, reach, [all_km[i] for i in ahead], [all_price[i] for i in ahead])
-        if chosen is None:
-            return None
-        index = ahead[chosen]
-        level -= per_km * (all_km[index] - position)
-        position = all_km[index]
-        needed = reserve_l + per_km * (distance_km - position) - level
-        litres = min(needed, tank_l - level)
-        picks.append((index, litres))
-        level += litres
-    return picks
+def plan_fill_at_quarter(trip: Trip, stations: pl.DataFrame) -> Plan:
+    """Baseline: fill up at the first station once the gauge reads a quarter tank or less.
+
+    The driver also stops earlier when the next station would be out of reach. Stops happen even when the
+    destination is close, as a driver following the rule would.
+
+    Raises:
+        InfeasibleTripError: The car runs below the reserve before a station or the destination.
+    """
+    cands = candidates(stations, trip)
+    trigger = max(QUARTER * trip.car.tank_l - trip.reserve_l, 0.0)
+    node, fuel = START, trip.start_usable_l
+    visits: list[Visit] = []
+    while (stop := _next_quarter_stop(cands, node, fuel, trigger)) is not None:
+        node, fuel = _fill_up(cands, visits, node, fuel, stop)
+    left = fuel - cands.litres(node, cands.end)
+    if left < -EPS:
+        raise InfeasibleTripError("Filling at a quarter tank does not reach the destination.")
+    return make_plan("fill_at_quarter", cands, visits, left)
 
 
-def cheapest_in_reach(
-    candidates: pl.DataFrame, distance_km: float, tank_l: float, l_per_100km: float, start_l: float, reserve_l: float
-) -> Plan | None:
-    """Refuel at the cheapest station the car can still reach, every time it has to. None if stuck."""
-    check_inputs(distance_km, tank_l, l_per_100km, start_l, reserve_l)
-    stations = candidate_columns(candidates, distance_km)
-    picks = _drive(stations, distance_km, tank_l, l_per_100km, start_l, reserve_l, _cheapest_in_reach)
-    return None if picks is None else to_plan(stations, picks, distance_km, l_per_100km, start_l)
+def _fill_up(cands: Candidates, visits: list[Visit], node: int, fuel: float, stop: int) -> tuple[int, float]:
+    """Drive from ``node`` to ``stop`` and fill the tank there. Returns the new node and usable fuel."""
+    arrival = max(fuel - cands.litres(node, stop), 0.0)
+    visits.append(Visit(stop, arrival, cands.trip.usable_l - arrival))
+    return stop, cands.trip.usable_l
 
 
-def fill_at_quarter(
-    candidates: pl.DataFrame, distance_km: float, tank_l: float, l_per_100km: float, start_l: float, reserve_l: float
-) -> Plan | None:
-    """Refuel at the first station once the tank is down to 25%. None if the car would get stuck."""
-    check_inputs(distance_km, tank_l, l_per_100km, start_l, reserve_l)
-    stations = candidate_columns(candidates, distance_km)
-    per_km = l_per_100km / 100
+def _next_quarter_stop(cands: Candidates, node: int, fuel: float, trigger: float) -> int | None:
+    """Where the quarter-tank driver stops next, or None when they drive on to the destination."""
+    for v in range(node + 1, cands.end):
+        if cands.litres(node, v) > fuel + EPS:
+            continue  # out of reach, if only because of its detour
+        on_road = fuel - cands.trip.l_per_km * (cands.km[v] - cands.km_at(node))
+        on_road -= 0.0 if node == START else cands.trip.l_per_km * cands.detour[node] / 2
+        if on_road <= trigger + EPS or _last_chance(cands, node, v, fuel):
+            return v
+    return None
 
-    def choose(position: float, level: float, reach: float, km: list[float], price: list[float]) -> int | None:
-        target = position + max(0.0, (level - LOW_TANK_SHARE * tank_l) / per_km)
-        within = [i for i, x in enumerate(km) if x <= position + reach + EPS]
-        from_target = [i for i in within if km[i] >= target - EPS]
-        before_target = [i for i in within if km[i] < target - EPS]
-        if from_target:
-            return from_target[0]
-        return before_target[-1] if before_target else None
 
-    picks = _drive(stations, distance_km, tank_l, l_per_100km, start_l, reserve_l, choose)
-    return None if picks is None else to_plan(stations, picks, distance_km, l_per_100km, start_l)
+def _last_chance(cands: Candidates, node: int, v: int, fuel: float) -> bool:
+    """Whether nothing after station ``v`` can be reached from ``node`` without stopping."""
+    return all(cands.litres(node, w) > fuel + EPS for w in range(v + 1, cands.end + 1))

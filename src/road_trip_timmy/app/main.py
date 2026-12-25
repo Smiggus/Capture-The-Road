@@ -9,7 +9,7 @@ from road_trip_timmy.app.map import build_deck
 from road_trip_timmy.app.trip import TripResult, load_prices, plan_trip
 from road_trip_timmy.config import OPENWEATHER_API_KEY
 from road_trip_timmy.http import APIError
-from road_trip_timmy.optimizer import Plan
+from road_trip_timmy.optimizer import Comparison, Plan
 from road_trip_timmy.places import CITIES, NominatimClient, Place, city
 from road_trip_timmy.vehicles import PRESETS, Car
 from road_trip_timmy.vehicles.presets import DIESEL, PETROL, preset
@@ -102,7 +102,7 @@ def stop_table(plan: Plan, departure: datetime, weather: pl.DataFrame | None = N
         .alias("Arrive"),
         pl.col("price_eur_l").round(3).alias("€/L"),
         pl.col("litres").round(1).alias("Litres"),
-        (pl.col("cost_eur") + pl.col("detour_cost_eur")).round(2).alias("Cost €"),
+        pl.col("cost_eur").round(2).alias("Cost €"),
         pl.col("detour_km").round(1).alias("Detour km"),
     )
     if weather is None:
@@ -115,26 +115,25 @@ def stop_table(plan: Plan, departure: datetime, weather: pl.DataFrame | None = N
     )
 
 
-def show_savings(result: TripResult) -> None:
+def show_savings(plans: Comparison) -> None:
     """Cost of the plan and what it saves against the two ways of refuelling without one."""
-    plans = result.plans
-    cheapest = plans.cheapest
-    if cheapest is None:
-        return
+    rows = {row["strategy"]: row for row in plans.summary.iter_rows(named=True)}
     first, second, third = st.columns(3)
-    first.metric("Cost of the cheapest plan", money(cheapest.total_cost_eur))
-    for column, label, baseline in (
-        (second, "Saving vs filling at 25% tank", plans.fill_at_quarter),
-        (third, "Saving vs cheapest station in reach", plans.cheapest_in_reach),
+    first.metric("Cost of the cheapest plan", money(plans.cheapest.spent_eur))
+    for column, label, strategy in (
+        (second, "Saving vs filling at 25% tank", "fill_at_quarter"),
+        (third, "Saving vs cheapest station in reach", "cheapest_in_range"),
     ):
-        if baseline is None:
+        row = rows[strategy]
+        if row["saving_eur"] is None:
             column.metric(label, "n/a", help="That way of refuelling would run out of fuel on this route.")
         else:
-            saving = baseline.total_cost_eur - cheapest.total_cost_eur
-            # With a full tank nothing is bought at all, so there is nothing to take a percentage of.
-            cost = baseline.total_cost_eur
-            share = f"{100 * saving / cost:.0f}% of {money(cost)}" if cost > 0 else None
-            column.metric(label, money(saving), share)
+            column.metric(
+                label,
+                money(row["saving_eur"]),
+                help=f"It would spend {money(row['spent_eur'])} and end with {row['fuel_left_l']:.0f} L in the tank. "
+                "Fuel left over is counted at the cheapest price on the route.",
+            )
 
 
 def stop_weather(plan: Plan, departure: datetime) -> pl.DataFrame | None:
@@ -151,19 +150,20 @@ def stop_weather(plan: Plan, departure: datetime) -> pl.DataFrame | None:
 
 def show_trip(result: TripResult, origin: Place, destination: Place, departure: datetime, source: str) -> None:
     """Numbers, the map and the stop table."""
-    plan = result.plans.cheapest
+    plans = result.plans
     route = result.route
     first, second, third = st.columns(3)
     first.metric("Distance", f"{route.distance_km:.0f} km")
     second.metric("Driving time", hours_minutes(route.duration_min))
     third.metric("Stations within reach of the route", f"{result.candidates.height}")
-    if plan is None:
+    if plans is None:
         st.error(
             "No plan: some gaps between stations are too long for this tank and reserve. "
             "Try a larger tank, a smaller reserve or a wider search around the route."
         )
     else:
-        show_savings(result)
+        plan = plans.cheapest
+        show_savings(plans)
         st.pydeck_chart(build_deck(route.points, result.candidates, plan, origin, destination), height=560)
         if plan.stops.is_empty():
             st.success("No stop needed: you reach the destination above the reserve.")
@@ -171,7 +171,7 @@ def show_trip(result: TripResult, origin: Place, destination: Place, departure: 
             st.subheader("Where to stop")
             weather = stop_weather(plan, departure)
             st.dataframe(stop_table(plan, departure, weather), hide_index=True, width="stretch")
-            st.caption("Cost includes the fuel burned on the detour. Weather is the forecast for when you arrive.")
+            st.caption("Litres include the fuel burned on the detour. Weather is the forecast for when you arrive.")
     st.caption(
         f"Prices: {source}. Dots are stations near the route, green cheap to red dear. "
         "Routing by OSRM. Map data © OpenStreetMap contributors."

@@ -7,7 +7,7 @@ from pathlib import Path
 import polars as pl
 
 from road_trip_timmy.config import PRICE_ARCHIVE_DIR, ROUTE_CACHE_DIR, SAMPLE_DIR
-from road_trip_timmy.optimizer import PlanSet, plan_all
+from road_trip_timmy.optimizer import Comparison, InfeasibleTripError, Trip, compare
 from road_trip_timmy.places import Place
 from road_trip_timmy.prices.archive import latest_prices, list_captures
 from road_trip_timmy.routing import OSRMClient, Route, get_route, is_cached, stations_along
@@ -20,7 +20,7 @@ class TripResult:
 
     route: Route
     candidates: pl.DataFrame
-    plans: PlanSet
+    plans: Comparison | None  # None when no plan reaches the destination above the reserve
 
 
 def load_prices(fuel: str, archive: Path | None = None, sample: Path | None = None) -> tuple[pl.DataFrame, str]:
@@ -82,5 +82,9 @@ def plan_trip(
     """
     route = route_for(origin, destination, client)
     candidates = stations_along(route.points, prices, max_off_km)
-    plans = plan_all(candidates, route.distance_km, car.tank_l, car.l_per_100km, start_fraction * car.tank_l, reserve_l)
+    trip = Trip(car, route.distance_km, start_fuel_l=start_fraction * car.tank_l, reserve_l=reserve_l)
+    try:
+        plans: Comparison | None = compare(trip, candidates)
+    except InfeasibleTripError:
+        plans = None
     return TripResult(route, candidates, plans)

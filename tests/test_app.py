@@ -9,7 +9,6 @@ from road_trip_timmy.app import trip
 from road_trip_timmy.app.main import hours_minutes, money, stop_table
 from road_trip_timmy.app.map import build_deck, station_records, stop_records
 from road_trip_timmy.app.trip import load_prices, plan_trip
-from road_trip_timmy.optimizer import plan_stops
 from road_trip_timmy.places import city
 from road_trip_timmy.prices.archive import write_snapshot
 from road_trip_timmy.prices.transform import parse_snapshot
@@ -57,14 +56,20 @@ def test_madrid_to_valencia_plan_is_valid_and_not_dearer_than_the_baselines():
     assert 340 < result.route.distance_km < 380
     assert result.candidates.height > 100
     assert plans.cheapest.stops.height >= 1
-    assert plans.cheapest.arrival_l >= 5.0 - 1e-6
-    for baseline in (plans.fill_at_quarter, plans.cheapest_in_reach):
-        assert plans.cheapest.total_cost_eur <= baseline.total_cost_eur + 1e-6
+    assert plans.cheapest.fuel_left_l >= 5.0 - 1e-6
+    assert plans.cheapest.stops["tank_arrival_l"].min() >= 5.0 - 1e-6
+    assert plans.summary["saving_eur"].drop_nulls().min() >= -1e-6
 
 
 def test_a_full_tank_needs_no_stop():
     result = madrid_to_valencia(start_fraction=1.0)
     assert result.plans.cheapest.stops.is_empty()
+
+
+def test_no_plan_when_no_station_is_near_enough():
+    prices, _ = load_prices(CAR.fuel)
+    result = plan_trip(city("Madrid"), city("Valencia"), CAR, prices, 0.3, 5.0, 0.001)
+    assert result.plans is None
 
 
 def test_a_trip_that_cannot_start_is_rejected():
@@ -95,7 +100,7 @@ def test_the_map_has_the_route_the_stations_and_the_stops():
 
 
 def test_the_map_copes_with_no_stops_and_no_stations():
-    plan = plan_stops(madrid_to_valencia(1.0).candidates, 357.0, 50.0, 5.0, 50.0, 5.0)
+    plan = madrid_to_valencia(1.0).plans.cheapest
     assert stop_records(plan) == [] == stop_records(None)
     empty = madrid_to_valencia().candidates.clear()
     assert station_records(empty) == []
