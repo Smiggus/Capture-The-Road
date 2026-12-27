@@ -7,10 +7,11 @@ import streamlit as st
 
 from road_trip_timmy.app.map import build_deck
 from road_trip_timmy.app.trip import TripResult, load_prices, plan_trip
-from road_trip_timmy.config import OPENWEATHER_API_KEY
+from road_trip_timmy.config import MAX_SIMULATIONS, OPENWEATHER_API_KEY
 from road_trip_timmy.http import APIError
 from road_trip_timmy.optimizer import Comparison, Plan
 from road_trip_timmy.places import CITIES, NominatimClient, Place, city
+from road_trip_timmy.risk import simulate
 from road_trip_timmy.vehicles import PRESETS, Car
 from road_trip_timmy.vehicles.presets import DIESEL, PETROL, preset
 from road_trip_timmy.weather import OpenWeatherClient, weather_at_stops
@@ -148,6 +149,53 @@ def stop_weather(plan: Plan, departure: datetime) -> pl.DataFrame | None:
         return None
 
 
+def weather_conditions(weather: pl.DataFrame | None) -> pl.DataFrame | None:
+    """Temperature and wind at the stops, as conditions along the route for the simulation."""
+    if weather is None:
+        return None
+    known = weather.select(km=pl.col("km_along"), temp_c=pl.col("temp_c"), wind_kmh=pl.col("wind_kmh")).drop_nulls()
+    return known if known.height else None
+
+
+def show_risk(result: TripResult, plan: Plan, weather: pl.DataFrame | None) -> None:
+    """Cost range and the chance of dropping below the reserve, from simulated drives of the plan."""
+    reserve = result.trip.reserve_l
+    risk = simulate(result.trip, plan.stops, conditions=weather_conditions(weather), sims=MAX_SIMULATIONS)
+    st.subheader("How sure is this plan?")
+    first, second = st.columns(2)
+    first.metric("Likely cost", f"{money(risk.cost_p5_eur)} to {money(risk.cost_p95_eur)}", help="5% to 95% of drives.")
+    second.metric(
+        "Chance of going below the reserve",
+        f"{100 * risk.breach_probability:.0f}%",
+        help=f"Drives that dip under {reserve:.0f} L before a stop or the destination. The plan aims to arrive with "
+        "exactly the reserve, so a larger reserve lowers this.",
+    )
+    st.dataframe(
+        risk.stops.select(
+            pl.col("place").alias("Arriving at"),
+            pl.col("km").round(0).cast(pl.Int64).alias("Km"),
+            pl.col("arrival_p50").round(1).alias("Fuel left, typical (L)"),
+            pl.col("arrival_p5").round(1).alias("Fuel left, bad case (L)"),
+            (100 * pl.col("below_reserve")).round(0).alias("Below reserve %"),
+        ),
+        hide_index=True,
+        width="stretch",
+    )
+    band = risk.fuel_band.select(
+        "km",
+        pl.col("fuel_p5").alias("Bad case"),
+        pl.col("fuel_p50").alias("Typical"),
+        pl.col("fuel_p95").alias("Good case"),
+        pl.lit(reserve).alias("Reserve"),
+    )
+    st.line_chart(band, x="km", x_label="km along the route", y_label="litres in the tank")
+    weather_note = "the forecast at the stops" if weather_conditions(weather) is not None else "mild, windless weather"
+    st.caption(
+        f"{risk.sims:,} simulated drives with {weather_note}: driving style, temperature, wind, traffic and prices "
+        "vary. Bad case is the 5% of drives that use the most fuel."
+    )
+
+
 def show_trip(result: TripResult, origin: Place, destination: Place, departure: datetime, source: str) -> None:
     """Numbers, the map and the stop table."""
     plans = result.plans
@@ -165,6 +213,7 @@ def show_trip(result: TripResult, origin: Place, destination: Place, departure: 
         plan = plans.cheapest
         show_savings(plans)
         st.pydeck_chart(build_deck(route.points, result.candidates, plan, origin, destination), height=560)
+        weather = None
         if plan.stops.is_empty():
             st.success("No stop needed: you reach the destination above the reserve.")
         else:
@@ -172,6 +221,7 @@ def show_trip(result: TripResult, origin: Place, destination: Place, departure: 
             weather = stop_weather(plan, departure)
             st.dataframe(stop_table(plan, departure, weather), hide_index=True, width="stretch")
             st.caption("Litres include the fuel burned on the detour. Weather is the forecast for when you arrive.")
+        show_risk(result, plan, weather)
     st.caption(
         f"Prices: {source}. Dots are stations near the route, green cheap to red dear. "
         "Routing by OSRM. Map data © OpenStreetMap contributors."

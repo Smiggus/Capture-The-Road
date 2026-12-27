@@ -116,6 +116,29 @@ snapshot in `data/sample/`, and says which one it used. Set `OPENWEATHER_API_KEY
 forecast at each stop for the time you arrive; without it the page works and skips the weather. Routes are cached under `TIMMY_DATA_DIR`. For public use
 put an HTTPS reverse proxy in front of port 8501 that passes websockets through.
 
+## How sure is the plan
+
+`road_trip_timmy.risk.simulate` drives a plan thousands of times and reports the spread. The app shows it under
+"How sure is this plan?".
+
+```python
+from road_trip_timmy.risk import simulate
+
+risk = simulate(trip, result.cheapest.stops, conditions=weather, price_sd=volatility, sims=10_000)
+risk.cost_p5_eur, risk.cost_p95_eur, risk.breach_probability
+risk.stops  # per stop and the destination: fuel on arrival (P5, P50), chance of arriving below the reserve
+risk.fuel_band  # fuel in the tank per km: P5, P50, P95
+```
+
+- Each drive refuels at the planned stops up to the planned level. What varies: driving style (one factor per
+  drive), the temperature forecast (colder than 15 °C uses more), the wind (forecast speed, random direction
+  against the road), traffic per km, and each stop's price by the station's volatility.
+- It is one long Polars frame of drive x km (10,000 x 500 = 5 million rows, about 0.4 s). Fuel left is
+  `cum_sum().over("sim_id", "leg")`, and the random draws are Polars hashes, so a seed repeats a result.
+- The cheapest plan arrives at stops with exactly the reserve, so expect about a 50% chance of dipping into it.
+  That is what the reserve is for; a larger reserve lowers the chance.
+- `TIMMY_MAX_SIMULATIONS` (default 10,000) caps the drives per page view. Lower it on a small hosted machine.
+
 ## Quality checks
 
 CI runs these and so should you before opening a PR:

@@ -21,6 +21,7 @@ class TripResult:
     route: Route
     candidates: pl.DataFrame
     plans: Comparison | None  # None when no plan reaches the destination above the reserve
+    trip: Trip
 
 
 def load_prices(fuel: str, archive: Path | None = None, sample: Path | None = None) -> tuple[pl.DataFrame, str]:
@@ -87,4 +88,4 @@ def plan_trip(
         plans: Comparison | None = compare(trip, candidates)
     except InfeasibleTripError:
         plans = None
-    return TripResult(route, candidates, plans)
+    return TripResult(route, candidates, plans, trip)

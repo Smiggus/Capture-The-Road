@@ -6,7 +6,7 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 from road_trip_timmy.app import trip
-from road_trip_timmy.app.main import hours_minutes, money, stop_table
+from road_trip_timmy.app.main import hours_minutes, money, stop_table, weather_conditions
 from road_trip_timmy.app.map import build_deck, station_records, stop_records
 from road_trip_timmy.app.trip import load_prices, plan_trip
 from road_trip_timmy.places import city
@@ -131,8 +131,11 @@ def test_the_page_plans_madrid_to_valencia_by_default():
         "Cost of the cheapest plan",
         "Saving vs filling at 25% tank",
         "Saving vs cheapest station in reach",
+        "Likely cost",
+        "Chance of going below the reserve",
     ]
-    assert app.subheader[0].value == "Where to stop"
+    assert [h.value for h in app.subheader] == ["Where to stop", "How sure is this plan?"]
+    assert app.metric[-1].value.endswith("%")
     assert app.metric[0].value == "357 km"
 
 
@@ -164,3 +167,12 @@ def test_the_page_shows_weather_when_there_is_a_key(monkeypatch):
     app = run_app()
     assert not app.exception
     assert "Temp °C" in app.dataframe[0].value.columns
+
+
+def test_weather_at_the_stops_becomes_conditions_for_the_simulation():
+    weather = pl.DataFrame(
+        {"km_along": [80.0, 250.0], "temp_c": [3.0, None], "wind_kmh": [20.0, None], "brand": ["A", "B"]}
+    )
+    assert weather_conditions(weather).to_dicts() == [{"km": 80.0, "temp_c": 3.0, "wind_kmh": 20.0}]
+    assert weather_conditions(weather.filter(pl.col("brand") == "B")) is None
+    assert weather_conditions(None) is None

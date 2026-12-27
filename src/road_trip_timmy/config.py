@@ -21,6 +21,9 @@ ROUTE_CACHE_DIR = Path(os.environ.get("TIMMY_ROUTE_CACHE_DIR", DATA_DIR / "route
 OPENWEATHER_BASE_URL = os.environ.get("OPENWEATHER_BASE_URL", "https://api.openweathermap.org/data/2.5")
 OPENWEATHER_API_KEY = os.environ.get("OPENWEATHER_API_KEY", "")  # weather is skipped when empty
 
+# Simulated drives behind "How sure is this plan?" in the app. Lower it on a small hosted machine.
+MAX_SIMULATIONS = int(os.environ.get("TIMMY_MAX_SIMULATIONS", "10000"))
+
 # The ministry publishes timestamps in Spanish local time.
 SOURCE_TIMEZONE = "Europe/Madrid"
 

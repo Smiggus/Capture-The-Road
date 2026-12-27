@@ -58,6 +58,7 @@ services:
       - --browser.gatherUsageStats=false
     environment:
       OPENWEATHER_API_KEY: ${OPENWEATHER_API_KEY:-}  # weather at each stop; skipped when empty
+      TIMMY_MAX_SIMULATIONS: ${TIMMY_MAX_SIMULATIONS:-10000}  # lower it on a small host
     ports:
       - "8501:8501"
     volumes:
